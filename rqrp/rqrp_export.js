@@ -48,65 +48,77 @@ const RQX = (() => {
   }
 
   // ---------- แปลน ----------
-  const axNum = a => { const m = /^P03-(\d+)$/.exec(a); return m ? +m[1] : null; };
-  function sheetFor(doc, i) {
-    const n = axNum(i.axis); if (n == null) return null;
-    const kind = doc.disc === 'BP' || (doc.disc === 'SV' && ['casing','dev'].includes(i.work)) || (doc.disc === 'FT' && i.work === 'cut') ? 'C' : 'E';
-    const find = k => Object.keys(RQRP_PLANS).find(s => s[0] === k && n >= RQRP_PLANS[s].from && n <= RQRP_PLANS[s].to);
-    return find(kind) || find(kind === 'C' ? 'E' : 'C') || null;
+  const base = a => a.replace(/-(LT|RT|L|R)$/, ''), side = a => /-(LT|L)$/.test(a) ? 0 : /-(RT|R)$/.test(a) ? 1 : null;
+  // งานไหนใช้แบบชุดไหน: BP = 0106 เข็ม, FT = 0195 ฐานราก, CL = 0254 เสา
+  function planKind(doc, i) {
+    if (doc.disc === 'BP' || (doc.disc === 'SV' && ['casing','dev'].includes(i.work))) return 'BP';
+    return i.part === 'Pile Cap' ? 'FT' : 'CL';
   }
-  function planPages(doc) {           // -> [{sheet, axes:Map(axis -> [label])}], missing:[axis]
+  const sheetFor = (doc, i) => { const k = planKind(doc, i), a = base(i.axis); return Object.keys(RQRP_PLANS).find(s => s.startsWith(k) && RQRP_PLANS[s].a.includes(a)) || null; };
+  const ORD = { BP:0, FT:1, CL:2 };
+  function planPages(doc) {           // -> [{sheet, axes:Map(ตอม่อ -> [รายการ])}], missing:[axis]
     const m = new Map(), missing = new Set();
     if (!doc.none) doc.items.filter(i => !i.del && (doc.type === 'RQ' || i.done !== false)).forEach(i => {
       const s = sheetFor(doc, i); if (!s) { missing.add(i.axis); return; }
       if (!m.has(s)) m.set(s, new Map());
-      const ax = m.get(s); if (!ax.has(i.axis)) ax.set(i.axis, []);
-      ax.get(i.axis).push(i);
+      const ax = m.get(s), k = base(i.axis); if (!ax.has(k)) ax.set(k, []);
+      ax.get(k).push(i);
     });
-    return { pages:[...m].sort((a,b) => a[0] < b[0] ? -1 : 1).map(([sheet, axes]) => ({ sheet, axes })), missing:[...missing] };
+    const key = s => ORD[s.slice(0, 2)]*100+ +s.slice(2);
+    return { pages:[...m].sort((a,b) => key(a[0])-key(b[0])).map(([sheet, axes]) => ({ sheet, axes })), missing:[...missing] };
   }
   const recs = () => { try { return records; } catch (e) { return []; } };
-  const shapes = { RED:'FF0000', GREEN:'92D050', YEL:'FFFF00', BLUE:'5B9BD5' };
+  const shapes = { GREEN:'92D050', YEL:'FFFF00', BLUE:'5B9BD5', SKY:'BDD7EE' };
+  // ตำแหน่งเข็มรอบศูนย์ฐาน (พิกเซล) เรียง B1, B2, ...
+  function pileOff(n, a) {
+    if (/^P03-16[234]$/.test(a)) return [[8.5,-4.7],[-.2,9.7],[-8.5,4.7],[.2,-9.7],[0,0]];       // VP3 เอียง 30 องศา
+    if (n === 6) return [[6,-10],[6,0],[6,10],[-6,10],[-6,0],[-6,-10]];
+    if (n === 2) return [[5,0],[-5,0]];
+    return [[6,-6],[6,6],[-6,6],[-6,-6]];
+  }
   // รูปทรงบนแปลน หน่วยเป็นพิกเซลของภาพ 1587x1122
   function planShapes(doc, pg) {
-    const P = RQRP_PLANS[pg.sheet], out = [], rp = doc.type === 'RP', R = recs();
-    const dx = P.e ? P.e.dx : 0;
-    if (rp) for (let n = P.from; n <= P.to; n++) {
-      const k = n-P.from, x = P.x[k], y = P.y[k], ax = 'P03-'+n;
-      const before = R.filter(r => !r.date || r.date <= doc.workDate);
-      const today = (pg.axes.get(ax) || []);
-      if (!P.e) {
-        const off = [[6.5,-6.5],[6.5,6.5],[-6.5,6.5],[-6.5,-6.5]];
-        off.forEach(([ox,oy], j) => {
-          const b = 'B'+(j+1), busy = today.some(i => (i.piles||[]).includes(b));
-          const done = before.some(r => r.category === 'Bored Pile' && r.pile_id === `${ax}-${b}`);
-          if (busy || done) out.push({ t:'ellipse', x:x+ox-5, y:y+oy-5, w:10, h:10, fill:busy ? shapes.YEL : shapes.GREEN });
+    const P = RQRP_PLANS[pg.sheet], K = pg.sheet.slice(0, 2), out = [], rp = doc.type === 'RP';
+    if (rp) {
+      const R = recs().filter(r => !r.date || r.date <= doc.workDate);
+      P.a.forEach((a, k) => {
+        const [,, x, ...ys] = P.p[k], today = pg.axes.get(a) || [];
+        ys.forEach((y, s) => {
+          const two = ys.length === 2, mine = i => !two || side(i.axis) == null || side(i.axis) === s;
+          const names = two ? (s ? [a+'-RT', a+'-R'] : [a+'-LT', a+'-L']) : [a];
+          if (K === 'BP') {
+            const n = a.startsWith('ST') ? 2 : /^P03-(59|60|61|70|71|72)$/.test(a) ? 6 : /^P03-16[234]$/.test(a) ? 5 : 4, r = two ? 3.8 : n === 4 ? 5 : 4, f = two && n === 4 ? .72 : 1;
+            pileOff(n, a).forEach(([ox, oy], j) => {
+              const b = 'B'+(j+1), busy = today.some(i => mine(i) && (i.piles||[]).includes(b)), done = R.some(q => q.category === 'Bored Pile' && names.some(m => q.pile_id === `${m}-${b}`));
+              if (busy || done) out.push({ t:'ellipse', x:x+ox*f-r, y:y+oy*f-r, w:r*2, h:r*2, fill:busy ? shapes.YEL : shapes.GREEN });
+            });
+            return;
+          }
+          const hit = q => { const l = String(q.location||'').trim(); if (!l) return false; if (names.includes(l)) return true; if (two && side(l) != null && side(l) !== s) return false;
+            return base(l) === a || l.includes(a+'-') || (/^P03-/.test(a) && !/^ST/.test(l) && (l.match(/\d+/g)||[]).includes(a.slice(4))); };
+          const busy = today.some(mine); let fill = '';
+          if (K === 'FT') fill = R.some(q => String(q.item_id||'').startsWith('ft-') && hit(q)) ? shapes.GREEN : '';
+          else { const st = R.filter(q => q.item_id === 'col-col' && hit(q)).map(q => ['kicker','shaft'].includes(q.pile_id) ? 'part' : 'head'); fill = st.includes('head') ? shapes.BLUE : st.length ? shapes.SKY : ''; }
+          if (busy) fill = shapes.YEL;
+          const h = two ? 8 : 10; if (fill) out.push({ t:'rect', x:x-h, y:y-h, w:h*2, h:h*2, fill, a:60 });
         });
-      } else {
-        const hit = r => { const l = String(r.location||''); return l === ax || (l.match(/\d+/g)||[]).includes(String(n)); };
-        const ft = before.some(r => String(r.item_id||'').startsWith('ft-') && hit(r));
-        const st = {}; before.forEach(r => { if (r.item_id === 'col-col' && hit(r)) st[['kicker','shaft'].includes(r.pile_id) ? r.pile_id : 'head'] = 1; });
-        const cx = x+dx;
-        if (ft) out.push({ t:'rect', x:cx-12, y:P.e.y, w:24, h:10, fill:shapes.GREEN });
-        if (st.kicker || st.shaft || st.head) out.push({ t:'rect', x:cx-6, y:P.e.y-14, w:12, h:14, fill:shapes.BLUE });
-        if (st.head) out.push({ t:'trap', x:cx-9, y:P.e.y-26, w:18, h:13, fill:shapes.BLUE });
-      }
+      });
     }
-    let lane = 0;
-    [...pg.axes].sort((a,b) => axNum(a[0])-axNum(b[0])).forEach(([ax, its]) => {
-      const n = axNum(ax), k = n-P.from, x = P.x[k], y = P.y[k];
-      if (P.e) out.push({ t:'box', x:x-31+Math.min(0,dx), y:y-135, w:62-dx, h:P.e.y+20-(y-135) });
-      else out.push({ t:'box', x:x-31, y:y-145, w:62, h:190 });
-      P.t.forEach(t => { if (n >= t.a && n < t.a+t.n) out.push({ t:'box', x:t.x+t.w*(n-t.a), y:t.y, w:t.w, h:t.h }); });
+    let lane = 0; const bottom = Math.min(...P.t.map(t => t[4]+Math.min(0, t[6])))-18;
+    P.a.forEach((a, k) => {
+      const its = pg.axes.get(a); if (!its) return;
+      const [bx, by, x, ...ys] = P.p[k], l = Math.min(bx, x)-27, r = Math.max(bx, x)+27, y2 = Math.max(...ys)+24;
+      out.push({ t:'box', x:l, y:by-17, w:r-l, h:y2-by+17 });
+      P.t.forEach(([a0, n, tx, tw, ty, th, sl]) => { const j = k-P.a.indexOf(a0); if (j >= 0 && j < n) out.push({ t:'box', x:tx+tw*j, y:ty+sl*(j+.5)/n, w:tw, h:th }); });
       if (rp) {
-        const lines = its.map(i => `${RQ.shortName(doc, i)} ${ax}${i.piles?.length ? ' #'+i.piles.join('/') : ''}`);
-        const w = Math.max(...lines.map(s => s.length))*6.6+10, h = lines.length*15+4;
-        const ly = P.e ? y+50+(lane%4)*36 : y+52+(lane%3)*36; lane++;
-        out.push({ t:'text', x:Math.max(64, Math.min(1510-w, x-w/2)), y:ly, w, h, lines });
+        const lines = [...new Set(its.map(i => `${shortLabel(doc, i)} ${i.axis}${i.piles?.length ? ' #'+i.piles.join('/') : ''}`))];
+        const w = Math.max(...lines.map(s => s.length))*6.6+10, h = lines.length*15+4, rows = Math.max(1, Math.floor((bottom-y2-4)/34));
+        out.push({ t:'text', x:Math.max(64, Math.min(1510-w, (l+r-w)/2)), y:y2+3+(lane++%Math.min(4, rows))*34, w, h, lines });
       }
     });
     return out;
   }
+  const shortLabel = (doc, i) => RQ.shortName(doc, i).replace(' Before Installed Formwork', '');
 
   // ---------- Excel ----------
   const imgCache = {};
@@ -190,7 +202,7 @@ const RQX = (() => {
         const id = nextImg(b, rels), K = 1000;
         const sp = planShapes(doc, pl[i+j]).map(s => {
           const geom = { ellipse:'ellipse', trap:'trapezoid' }[s.t] || 'rect';
-          const fill = s.fill ? `<a:solidFill><a:srgbClr val="${s.fill}"/></a:solidFill>` : '<a:noFill/>';
+          const fill = s.fill ? `<a:solidFill><a:srgbClr val="${s.fill}">${s.a ? `<a:alpha val="${s.a}000"/>` : ''}</a:srgbClr></a:solidFill>` : '<a:noFill/>';
           const ln = s.t === 'box' ? '<a:ln w="19050"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>' : '<a:ln><a:noFill/></a:ln>';
           const body = s.t === 'text' ? `<xdr:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"/><a:lstStyle/>${s.lines.map(l => `<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="900"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>${xe(l)}</a:t></a:r></a:p>`).join('')}</xdr:txBody>` : '';
           return `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${++sid}" name="Mark ${sid}"/><xdr:cNvSpPr${s.t === 'text' ? ' txBox="1"' : ''}/></xdr:nvSpPr><xdr:spPr><a:xfrm${s.t === 'trap' ? ' flipV="1"' : ''}><a:off x="${Math.round(s.x*K)}" y="${Math.round(s.y*K)}"/><a:ext cx="${Math.round(s.w*K)}" cy="${Math.round(s.h*K)}"/></a:xfrm><a:prstGeom prst="${geom}"><a:avLst/></a:prstGeom>${fill}${ln}</xdr:spPr>${body}</xdr:sp>`;
@@ -293,7 +305,7 @@ const RQX = (() => {
   function planSvg(doc, p, href) {
     const s = planShapes(doc, p).map(s => s.t === 'ellipse' ? `<ellipse cx="${s.x+s.w/2}" cy="${s.y+s.h/2}" rx="${s.w/2}" ry="${s.h/2}" fill="#${s.fill}"/>`
       : s.t === 'trap' ? `<path d="M${s.x} ${s.y}h${s.w}l-${s.w*.2} ${s.h}h-${s.w*.6}z" fill="#${s.fill}"/>`
-      : s.t === 'rect' ? `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="#${s.fill}"/>`
+      : s.t === 'rect' ? `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="#${s.fill}" fill-opacity="${(s.a||100)/100}"/>`
       : s.t === 'box' ? `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="none" stroke="#f00" stroke-width="3"/>`
       : s.lines.map((l, k) => `<text x="${s.x+s.w/2}" y="${s.y+12+k*15}" text-anchor="middle" font-family="Arial" font-size="13" fill="#f00" stroke="#fff" stroke-width="3" paint-order="stroke">${xe(l)}</text>`).join('')).join('');
     return `<svg class="plan" viewBox="0 0 1587 1122"><image href="${href}" width="1587" height="1122" preserveAspectRatio="none"/>${s}</svg>`;
