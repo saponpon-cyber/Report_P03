@@ -25,6 +25,7 @@ input:focus,select:focus,textarea:focus{outline:none;ring:2px solid #3b82f6}
 th{position:sticky;top:0;z-index:2}
 @media(max-width:640px){select,input[type=number],input[type=text],input[type=date],input[type=password],textarea{font-size:16px!important}#pv-canvas{cursor:grab}}@media(hover:none){.card:hover{transform:none;box-shadow:none}}
 </style>
+<link rel="stylesheet" href="rqrp/rqrp.css">
 </head>
 <body>
 <div class="flex flex-col h-full min-h-screen">
@@ -58,6 +59,7 @@ th{position:sticky;top:0;z-index:2}
       <button id="tab-weekly" class="pb-2 text-xs sm:text-sm text-blue-200 flex items-center gap-1 whitespace-nowrap hover:text-white transition" onclick="switchTab('weekly')"><i data-lucide="trending-up" class="w-4 h-4"></i>รายสัปดาห์</button>
       <button id="tab-plan" class="pb-2 text-xs sm:text-sm text-blue-200 flex items-center gap-1 whitespace-nowrap hover:text-white transition" onclick="switchTab('plan')"><i data-lucide="map" class="w-4 h-4"></i>Plan View</button>
       <button id="tab-payment" class="pb-2 text-xs sm:text-sm text-blue-200 flex items-center gap-1 whitespace-nowrap hover:text-white transition" onclick="switchTab('payment')"><i data-lucide="file-text" class="w-4 h-4"></i>Payment</button>
+      <button id="tab-rqrp" class="pb-2 text-xs sm:text-sm text-blue-200 flex items-center gap-1 whitespace-nowrap hover:text-white transition" onclick="switchTab('rqrp')"><i data-lucide="clipboard-check" class="w-4 h-4"></i>RQ / RP</button>
       <button id="tab-segment" class="pb-2 text-xs sm:text-sm text-blue-200 flex items-center gap-1 whitespace-nowrap hover:text-white transition" onclick="switchTab('segment')"><i data-lucide="grid-3x3" class="w-4 h-4"></i>Segment</button>
     </div>
   </div>
@@ -65,6 +67,9 @@ th{position:sticky;top:0;z-index:2}
 
 <!-- MAIN -->
 <main class="flex-1 overflow-auto">
+
+<!-- ===================== RQ / RP ===================== -->
+<div id="view-rqrp" class="hidden"></div>
 
 <!-- ===================== DASHBOARD ===================== -->
 <div id="view-dashboard" class="p-3 sm:p-5 max-w-7xl mx-auto">
@@ -1455,7 +1460,7 @@ function showToast(msg,color='green'){
 
 // ===================== TABS =====================
 function switchTab(tab){
-  ['dashboard','record','piles','history','calendar','weekly','plan','payment','segment'].forEach(t=>{
+  ['dashboard','record','piles','history','calendar','weekly','plan','payment','segment','rqrp'].forEach(t=>{
     const view=document.getElementById('view-'+t);
     if(view) view.classList.toggle('hidden',t!==tab);
     const btn=document.getElementById('tab-'+t);
@@ -1469,6 +1474,7 @@ function switchTab(tab){
   if(tab==='dashboard')updateDashboard();
   if(tab==='payment')renderPayTimeline();
   if(tab==='segment')renderSegmentTab();
+  if(tab==='rqrp')RQ.show();
 }
 
 
@@ -5561,5 +5567,12 @@ const PIER_ZONES = {
 </script>
 
 
+<!-- RQ/RP module -->
+<script src="rqrp/lib/jszip.min.js"></script>
+<script src="rqrp/config.js"></script>
+<script src="rqrp/data.js"></script>
+<script src="rqrp/rqrp_export.js"></script>
+<script src="rqrp/rqrp.js"></script>
+<script>if(location.hash==='#rqrp')window.addEventListener('load',()=>switchTab('rqrp'));</script>
 </body>
 </html>
